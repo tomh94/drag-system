@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Senzor Hub</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<!-- ── Horizont (výchozí view) ───────────────────────────────────────────── -->
+<div id="view-horizon" class="view view--active">
+    <canvas id="horizon"></canvas>
+
+    <div id="overlay-bottom" class="overlay">
+        <span id="calib-status" class="calib-err">NEKALIBROVÁNO</span>
+    </div>
+
+    <a href="/dashboard/settings" id="nav-settings" aria-label="Nastavení">&#9881;</a>
+    <div id="status-dot" title="Odpojeno"></div>
+</div>
+
+<!-- ── Nastavení ─────────────────────────────────────────────────────────── -->
+<div id="view-settings" class="view">
+    <div class="settings-header">
+        <a href="/dashboard" id="nav-back">&#8592; Zpět</a>
+        <h1>Nastavení</h1>
+    </div>
+
+    <div class="settings-body">
+
+        <section class="settings-section">
+            <h2>Stav senzorů</h2>
+            <div class="status-row">
+                <span class="status-label">Ultrasonický (HC-SR04)</span>
+                <span id="sensor-ok-badge" class="badge badge--err">ERR</span>
+            </div>
+            <div class="status-row">
+                <span class="status-label">Gyro (MPU6050)</span>
+                <span id="gyro-ok-badge" class="badge badge--err">ERR</span>
+            </div>
+        </section>
+
+        <section class="settings-section">
+            <h2>Kalibrace</h2>
+            <p id="calib-info-detail">Nekalibrováno — nastav referenční výšku</p>
+            <button id="calibrate-btn">Nastavit referenci</button>
+        </section>
+
+        <section class="settings-section">
+            <h2>Živá data</h2>
+            <div class="chart-wrap">
+                <canvas id="depth-chart" height="120"></canvas>
+            </div>
+        </section>
+
+    </div>
+</div>
+
+<script src="/js/chart.min.js"></script>
+<script src="/js/charts.js"></script>
+<script src="/js/dashboard.js"></script>
+
+</body>
+</html>

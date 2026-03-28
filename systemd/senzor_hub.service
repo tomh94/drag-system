@@ -1,0 +1,15 @@
+[Unit]
+Description=Senzor Hub — hloubkoměr VL53L1X
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/senzor_hub
+Environment=MOCK_SENSOR=0
+ExecStart=/home/pi/senzor_hub/scripts/start.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

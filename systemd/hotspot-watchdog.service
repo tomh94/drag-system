@@ -1,0 +1,20 @@
+[Unit]
+Description=Hotspot watchdog — udržuje dragwifi AP aktivní
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash -c '\
+  while true; do \
+    if ! nmcli -t -f NAME,STATE con show --active | grep -q "^Hotspot:activated"; then \
+      echo "Hotspot není aktivní, spouštím..." | systemd-cat -t hotspot-watchdog; \
+      nmcli con up Hotspot; \
+    fi; \
+    sleep 20; \
+  done'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

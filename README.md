@@ -2,7 +2,7 @@
 
 ## Co to je
 
-Hloubkoměr pro stavební práce. Laser VL53L1X je přimontován ve fixní výšce nad zemí a měří vzdálenost dolů. Po kalibraci na rovném povrchu (senzor si zapamatuje referenční výšku) systém počítá, jak hluboko je výkop.
+Hloubkoměr a naklonoměr pro stavební práce. Ultrazvukový senzor HC-SR04 je přimontován ve fixní výšce nad zemí a měří vzdálenost dolů. Po kalibraci na rovném povrchu (senzor si zapamatuje referenční výšku) systém počítá, jak hluboko je výkop. Gyroskop MPU6050 měří náklon zařízení (pitch/roll) a zobrazuje ho na falešném horizontu.
 
 Zobrazení běží jako webová stránka přístupná z telefonu nebo tabletu přes hotspot přímo na Raspberry Pi.
 
@@ -13,10 +13,8 @@ Zobrazení běží jako webová stránka přístupná z telefonu nebo tabletu p�
 | Komponenta | Popis |
 |---|---|
 | Raspberry Pi 4 | Hlavní počítač, spouští server |
-| VL53L1X | ToF laserový senzor (I2C, adresa 0x29, sběrnice 1) |
-| — | Senzor připojen na GPIO piny RPi: SDA→pin 3, SCL→pin 5, VCC→3.3V, GND→GND |
-
-Senzor pracuje v **módu 1 (short range)** — maximální dosah ~1,3 m, ale přesnější a rychlejší. Pro výkopy do 20–30 cm je to optimální volba.
+| HC-SR04 | Ultrazvukový senzor vzdálenosti (GPIO: TRIG→pin 23, ECHO→pin 24, VCC→5V, GND→GND) |
+| MPU6050 (GY-521) | Gyroskop + akcelerometr (I2C, adresa 0x68, sběrnice 1: SDA→pin 3, SCL→pin 5, VCC→3.3V, GND→GND) |
 
 ---
 
@@ -33,13 +31,14 @@ senzor_hub/
 │   └── calibration.json       # persistovaná kalibrační hodnota (vzniká za běhu)
 │
 ├── sensors/
-│   ├── laser.py               # driver VL53L1X (smbus2) + MockLaserSensor
-│   ├── manager.py             # sampling smyčka, kalibrace, fan-out do front
-│   └── gyro.py                # placeholder pro MPU6050 (zatím prázdný)
+│   ├── ultrasonicsensor.py    # driver HC-SR04 (gpiozero) + MockLaserSensor
+│   ├── gyro.py                # driver MPU6050 (smbus2) + MockGyroSensor
+│   ├── i2c_bus.py             # sdílená I2C sběrnice (singleton)
+│   └── manager.py             # sampling smyčka, kalibrace, fan-out do front
 │
 ├── server/
 │   ├── app.py                 # FastAPI aplikace, lifespan, WS endpoint
-│   ├── routes.py              # REST API (/api/health, /distance, /calibrate)
+│   ├── routes.py              # REST API + captive portal endpointy
 │   └── websocket.py           # WebSocket pump (queue → klient)
 │
 ├── web/
@@ -50,10 +49,13 @@ senzor_hub/
 │   └── js/dashboard.js        # WebSocket klient, updateUI(), tlačítko Kalibrovat
 │
 ├── systemd/
-│   └── senzor_hub.service     # systemd jednotka pro autostart
+│   ├── senzor_hub.service          # hlavní service (autostart)
+│   ├── captive-portal-nat.service  # NAT pravidla pro captive portal
+│   └── hotspot-watchdog.service    # sleduje stav hotspotu a restartuje při pádu
 │
 └── scripts/
     ├── install.sh             # vytvoří .venv, nainstaluje závislosti, zaregistruje service
+    ├── setup_hotspot.sh       # nakonfiguruje hotspot (nmcli + dnsmasq)
     └── start.sh               # spouší main.py přes .venv/bin/python
 ```
 
@@ -65,16 +67,22 @@ senzor_hub/
 uvicorn (asyncio event loop)
   │
   ├── startup: SensorManager.start()
-  │     ├── sensor.start()          — inicializace I2C, zápis 91B config do VL53L1X
+  │     ├── sensor.start()          — inicializace HC-SR04 přes gpiozero
+  │     ├── gyro.start()            — inicializace MPU6050 přes smbus2
   │     ├── load_calibration()      — načte reference_mm z calibration.json (pokud existuje)
-  │     └── asyncio.create_task(_sampling_loop)
+  │     ├── asyncio.create_task(_sampling_loop)
+  │     └── asyncio.create_task(_gyro_loop)
   │
   ├── _sampling_loop  [běží 10× za sekundu]
-  │     ├── čeká na data_ready příznak senzoru
-  │     ├── přečte vzdálenost (register 0x0096, big-endian uint16)
-  │     ├── vymaže přerušení (register 0x0086 ← 0x01)
+  │     ├── čte vzdálenost přes gpiozero.DistanceSensor (asyncio.to_thread)
+  │     ├── připojí aktuální snapshot gyra (pitch, roll, accel_mag)
   │     ├── vypočítá depth_mm = max(0, reference_mm − distance_mm)
   │     └── broadcast do všech subscriber front (asyncio.Queue)
+  │
+  ├── _gyro_loop  [běží 5× za sekundu]
+  │     ├── čte 14 bajtů z MPU6050 (asyncio.to_thread)
+  │     ├── vypočítá pitch/roll z akcelerometru (atan2)
+  │     └── ukládá snapshot do self._gyro_snapshot
   │
   ├── GET  /ws  — WebSocket
   │     ├── subscribe() — dostane vlastní Queue
@@ -89,9 +97,9 @@ uvicorn (asyncio event loop)
   └── GET  /*  — StaticFiles (web/) — dashboard
 ```
 
-### Proč asyncio.to_thread pro I2C
+### Proč asyncio.to_thread pro senzory
 
-I2C komunikace je blokující (čeká na potvrzení ze senzoru). Volat ji přímo v asyncio smyčce by zmrazilo celý server. Proto každé čtení jde přes `asyncio.to_thread()`, který práci předá do threadpoolu a uvolní event loop.
+Jak gpiozero (HC-SR04), tak smbus2 (MPU6050) jsou blokující. Volat je přímo v asyncio smyčce by zmrazilo celý server. Proto každé čtení jde přes `asyncio.to_thread()`, který práci předá do threadpoolu a uvolní event loop.
 
 ### Proč lokální Chart.js
 
@@ -99,37 +107,19 @@ RPi v terénu nemá přístup k internetu. CDN verze Chart.js by se nenačetla. 
 
 ---
 
-## VL53L1X driver (sensors/laser.py)
+## Senzory (sensors/)
 
-Přímý přístup k registrům přes `smbus2` — bez C extension knihovny, která způsobovala SIGSEGV.
+### HC-SR04 driver (sensors/ultrasonicsensor.py)
 
-### Inicializační sekvence
+Používá `gpiozero.DistanceSensor` — žádná přímá práce s GPIO, knihovna se stará o timing pulzů. Platný rozsah měření je 20–4000 mm; hodnoty mimo rozsah se ignorují a vrátí se poslední platné čtení.
 
-1. Otevře I2C sběrnici (`SMBus(1)`)
-2. Zapíše 91bajtový inicializační config na registr `0x002D`
-3. Spustí kontinuální měření (`0x40 → 0x0087`)
+`MockLaserSensor` (při `MOCK_SENSOR=1`) generuje sinusový signál 150–230 mm se šumem — pro vývoj na Macu bez RPi.
 
-### Kritický detail — byte[3] konfiguračního bloku
+### MPU6050 driver (sensors/gyro.py)
 
-Byte na offsetu 3 (registr `0x0030`, `GPIO_HV_MUX__CTRL`) musí mít hodnotu `0x11`, ne `0x01`.
+Přímý přístup k registrům přes `smbus2`. Čte 14 bajtů najednou (accel XYZ, teplota, gyro XYZ) z registru `0x3B`. Pitch a roll se počítají z akcelerometru přes `atan2`. Po 3 po sobě jdoucích chybách se pokusí o reinicializaci s exponenciálním zpožďováním (0,5s → 1s → 2s → max 4s).
 
-Bit 4 tohoto registru nastavuje polaritu přerušovacího pinu:
-- `0x01` (bit4=0) → aktivní HIGH → přerušení se nikdy správně nedeaktiuje → vzdálenost se zasekne na první naměřené hodnotě
-- `0x11` (bit4=1) → aktivní LOW → správná funkce
-
-Chybná hodnota (`0x01`) způsobovala, že senzor vždy vracal 719 mm bez ohledu na skutečnou vzdálenost.
-
-### Čtení vzdálenosti
-
-```
-1. Čekej dokud (GPIO__TIO_HV_STATUS & 0x01) == 0  → nové měření hotovo
-2. Přečti registr 0x0096 (2 bajty, big-endian) → vzdálenost v mm
-3. Zapiš 0x01 → 0x0086  → vymaž přerušení, senzor spustí nové měření
-```
-
-### MockLaserSensor
-
-Při `MOCK_SENSOR=1` se místo reálného hardware použije simulovaný senzor, který generuje sinusový signál (150–230 mm) se šumem. Slouží pro vývoj na Macu bez RPi.
+`MockGyroSensor` (při `MOCK_SENSOR=1`) generuje sinusový pitch a roll se šumem.
 
 ---
 
@@ -141,7 +131,7 @@ Kalibrace = uložení referenční vzdálenosti (vzdálenost senzoru od rovného
 1. Polož senzor do polohy, ve které bude měřit (nebo přidrž nad rovnou zemí)
 2. Stiskni tlačítko **Nastavit referenci** v dashboardu, nebo:
    ```bash
-   curl -X POST http://192.168.87.1:8080/api/calibrate
+   curl -X POST http://192.168.4.1:8080/api/calibrate
    ```
 3. Systém si vezme aktuální `distance_mm` jako referenci a uloží ji do `config/calibration.json`
 
@@ -176,7 +166,11 @@ Server posílá JSON každých 100 ms (10 Hz):
   "depth_mm": 45,
   "reference_mm": 478,
   "calibrated": true,
-  "sensor_ok": true
+  "sensor_ok": true,
+  "pitch_deg": 2.3,
+  "roll_deg": -1.1,
+  "accel_mag": 9.82,
+  "gyro_ok": true
 }
 ```
 
@@ -187,7 +181,11 @@ Server posílá JSON každých 100 ms (10 Hz):
 | `depth_mm` | int | Hloubka výkopu (0 pokud není kalibrováno) |
 | `reference_mm` | int\|null | Referenční vzdálenost (null = nekalibrováno) |
 | `calibrated` | bool | Zda je reference nastavena |
-| `sensor_ok` | bool | Zda senzor komunikuje bez chyb |
+| `sensor_ok` | bool | Zda HC-SR04 komunikuje bez chyb |
+| `pitch_deg` | float\|null | Náklon dopředu/dozadu ve stupních (null = gyro není ok) |
+| `roll_deg` | float\|null | Náklon doleva/doprava ve stupních (null = gyro není ok) |
+| `accel_mag` | float\|null | Velikost vektoru zrychlení v m/s² |
+| `gyro_ok` | bool | Zda MPU6050 komunikuje bez chyb |
 
 ---
 
@@ -197,9 +195,12 @@ Vše se nastavuje přes proměnné prostředí nebo soubor `.env` v kořeni proj
 
 | Proměnná | Výchozí | Popis |
 |---|---|---|
-| `I2C_BUS` | `1` | Číslo I2C sběrnice |
-| `I2C_ADDRESS` | `0x29` | I2C adresa senzoru |
-| `SAMPLE_RATE_HZ` | `10.0` | Frekvence vzorkování |
+| `I2C_BUS` | `1` | Číslo I2C sběrnice (pro MPU6050) |
+| `I2C_ADDRESS` | `0x29` | Rezervováno (historicky VL53L1X, nyní nevyužito) |
+| `GYRO_ADDRESS` | `0x68` | I2C adresa MPU6050 |
+| `TRIG_PIN` | `23` | GPIO pin TRIG pro HC-SR04 |
+| `ECHO_PIN` | `24` | GPIO pin ECHO pro HC-SR04 |
+| `SAMPLE_RATE_HZ` | `10.0` | Frekvence vzorkování vzdálenosti |
 | `SERVER_PORT` | `8080` | Port HTTP serveru |
 | `MOCK_SENSOR` | `0` | `1` = simulovaný senzor (vývoj bez hardware) |
 | `CALIBRATION_FILE` | `config/calibration.json` | Cesta k souboru s kalibrací |
@@ -217,9 +218,8 @@ make install
 
 `install` = `deploy` + spuštění `scripts/install.sh` na RPi, které:
 1. Vytvoří Python virtualenv v `.venv/`
-2. Nainstaluje závislosti z `requirements.txt`
-3. Doinstaluje `smbus2` a `vl53l1x` (I2C knihovny)
-4. Zaregistruje a povolí systemd service
+2. Nainstaluje závislosti z `requirements.txt` (`fastapi`, `uvicorn`, `smbus2`, `gpiozero`)
+3. Zaregistruje a povolí systemd service
 
 ### Běžný deploy (aktualizace kódu)
 
@@ -235,6 +235,8 @@ make stop       # zastaví service
 make restart    # restartuje service
 make logs       # sleduje logy v reálném čase
 make status     # stav service
+make hotspot    # přepne RPi na hotspot (produkce)
+make wifi       # přepne RPi zpět na wifi (vývoj/deploy)
 ```
 
 ---
@@ -266,27 +268,27 @@ Důležité parametry:
 
 ## Potenciální problémy a řešení
 
-### Senzor vrací pořád stejnou hodnotu
+### HC-SR04 vrací pořád stejnou hodnotu / 0
 
-Příčina: špatná inicializace — byte[3] init configu musí být `0x11`.  
-Řešení: zkontroluj `sensors/laser.py`, konstanta `_VL53L1X_DEFAULT_CONFIG`, čtvrtý bajt.
+Příčina: špatné GPIO piny nebo problém s napájením (HC-SR04 potřebuje 5V).  
+Řešení: ověř `TRIG_PIN` a `ECHO_PIN` v `.env`, zkontroluj zapojení.
 
-### SIGSEGV při startu
+### Gyro nejde (MPU6050 nenalezen)
 
-Příčina: knihovna `VL53L1X` (Pimoroni) má bug v C extension, který způsobuje SIGSEGV.  
-Řešení: driver musí používat `smbus2` (přímý přístup k registrům), **ne** `import VL53L1X`.
+Příčina: špatná adresa nebo problém na I2C sběrnici.  
+Řešení: `ssh pi@... "i2cdetect -y 1"` — čip musí být vidět na `0x68`. Systém funguje i bez gyra, jen `pitch_deg`/`roll_deg` budou `null`.
 
 ### I2C chyba — Remote I/O error (errno 121)
 
 Příčina: přerušené spojení na I2C sběrnici (špatný kontakt, délka kabelů).  
-Řešení: driver to zaznamená do logu (`WARNING: I2C chyba #N`), po 3 po sobě jdoucích chybách se pokusí o reinicializaci.
+Řešení: driver gyra to zaznamená do logu, po 3 po sobě jdoucích chybách se pokusí o reinicializaci s exponenciálním zpožďováním.
 
 ### Service se nespouští
 
 ```bash
 make logs       # zkontroluj chybové hlášky
 make status     # zkontroluj stav
-ssh pi@192.168.87.3 "i2cdetect -y 1"  # ověř, že senzor je vidět na 0x29
+ssh pi@192.168.4.1 "i2cdetect -y 1"  # ověř MPU6050 na 0x68
 ```
 
 ### Dashboard se nezobrazuje / nejdou JS soubory

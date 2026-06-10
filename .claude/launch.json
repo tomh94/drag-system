@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "senzor-hub",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["main.py"],
+      "port": 8080,
+      "env": {
+        "MOCK_SENSOR": "true"
+      }
+    }
+  ]
+}

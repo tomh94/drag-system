@@ -58,7 +58,7 @@ class SensorManager:
         self._gyro_task: asyncio.Task | None = None
         self._gyro_snapshot: _GyroSnapshot = _GYRO_EMPTY
 
-    # --- subscriptions ---
+    # --- odběry ---
 
     def subscribe(self) -> asyncio.Queue[SensorReading]:
         q: asyncio.Queue[SensorReading] = asyncio.Queue(maxsize=1)
@@ -71,7 +71,7 @@ class SensorManager:
         except ValueError:
             pass
 
-    # --- calibration ---
+    # --- kalibrace ---
 
     async def set_reference(self, reference_mm: int | None = None) -> int:
         async with self._lock:
@@ -98,7 +98,7 @@ class SensorManager:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"reference_mm": reference_mm}))
 
-    # --- lifecycle ---
+    # --- životní cyklus ---
 
     async def start(self) -> None:
         await self._sensor.start()
@@ -123,7 +123,7 @@ class SensorManager:
         if self._gyro:
             await self._gyro.stop()
 
-    # --- sampling loop ---
+    # --- smyčka vzorkování ---
 
     async def _sampling_loop(self) -> None:
         interval = 1.0 / self._settings.sample_rate_hz
@@ -139,7 +139,7 @@ class SensorManager:
                 ok = False
 
             self._read_count += 1
-            gyro = self._gyro_snapshot  # atomické přečtení celého snapshotu
+            gyro = self._gyro_snapshot  # přečtení celého snapshotu
             if self._read_count % 10 == 0:
                 log.info("Laser: %d mm | gyro ok: %s | čtení #%d | subscribers: %d",
                          dist, gyro.ok, self._read_count, len(self._subscribers))
@@ -166,7 +166,7 @@ class SensorManager:
             await asyncio.sleep(max(0.0, interval - elapsed))
 
     async def _gyro_loop(self) -> None:
-        """Gyro čte na 5 Hz — nezávislé na laserové smyčce."""
+        # Smyčka gyra běží na 5 Hz, nezávisle na laserové smyčce
         while True:
             try:
                 gr = await self._gyro.read()

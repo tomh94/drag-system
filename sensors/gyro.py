@@ -44,7 +44,7 @@ class GyroSensorProtocol(Protocol):
 
 
 class RealGyroSensor:
-    """MPU6050 driver přes smbus2 — funguje i s klonovými čipy."""
+    # MPU6050 driver přes smbus2, kompatibilní s klonovými čipy
 
     # Registry MPU6050
     _PWR_MGMT_1  = 0x6B
@@ -131,7 +131,7 @@ class RealGyroSensor:
             pass
         self._bus = None
         self._ok = False
-        # Exponential backoff: 0.5s, 1s, 2s, max 4s
+        # Exponenciální zpožďování: 0.5s, 1s, 2s, max 4s
         delay = min(0.5 * (2 ** (self._reinit_count - 1)), 4.0)
         time.sleep(delay)
         self._init_blocking()
@@ -153,7 +153,7 @@ class RealGyroSensor:
 
 
 class MockGyroSensor:
-    """Simulovaný gyroskop pro vývoj na Macu (MOCK_SENSOR=1)."""
+    # Falešný gyroskop pro vývoj bez hardware (MOCK_SENSOR=1)
 
     def __init__(self) -> None:
         self._ok = True

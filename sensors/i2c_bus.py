@@ -8,7 +8,7 @@ _lock = threading.Lock()
 
 
 def get_i2c():
-    """Sdílená I2C sběrnice — vytvoří se jednou, pak se recykluje."""
+    # Sdílená I2C sběrnice — inicializuje se jednou a sdílí
     global _i2c
     if _i2c is not None:
         return _i2c

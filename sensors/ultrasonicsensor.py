@@ -25,7 +25,7 @@ LaserSensorProtocol = DistanceSensorProtocol
 
 
 class RealUltrasonicSensor:
-    """HC-SR04 driver přes gpiozero.DistanceSensor."""
+    #HC-SR04 driver přes gpiozero.DistanceSensor.
 
     def __init__(self, trig: int, echo: int) -> None:
         self._trig = trig
@@ -80,7 +80,7 @@ class RealUltrasonicSensor:
 
 
 class MockLaserSensor:
-    """Simulovaný senzor pro vývoj na Macu (MOCK_SENSOR=1)."""
+    # Falešný senzor pro vývoj bez hardware (MOCK_SENSOR=1)
 
     def __init__(self) -> None:
         self._start_time = time.monotonic()

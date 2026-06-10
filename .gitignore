@@ -8,3 +8,9 @@ config/calibration.json
 *.egg-info/
 dist/
 build/
+.DS_Store
+.claude/
+main.c
+RPI - sensor drag/
+*.lck
+*.bak

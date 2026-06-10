@@ -2,7 +2,7 @@
 
 ## Co to je
 
-Hloubkoměr pro stavební práce. Laser VL53L1X je přimontován ve fixní výšce nad zemí a měří vzdálenost dolů. Po kalibraci na rovném povrchu (senzor si zapamatuje referenční výšku) systém počítá, jak hluboko je výkop.
+Hloubkoměr pro bránovací systém na jízdarny. Ultrazvukový měřič je přimontován ve fixní výšce nad zemí a měří vzdálenost dolů. Po kalibraci na rovném povrchu (senzor si zapamatuje referenční výšku) systém počítá, jak hluboko jsou brány v zemi.
 
 Zobrazení běží jako webová stránka přístupná z telefonu nebo tabletu přes hotspot přímo na Raspberry Pi.
 
@@ -10,13 +10,13 @@ Zobrazení běží jako webová stránka přístupná z telefonu nebo tabletu p�
 
 ## Hardware
 
-| Komponenta | Popis |
-|---|---|
-| Raspberry Pi 4 | Hlavní počítač, spouští server |
-| VL53L1X | ToF laserový senzor (I2C, adresa 0x29, sběrnice 1) |
-| — | Senzor připojen na GPIO piny RPi: SDA→pin 3, SCL→pin 5, VCC→3.3V, GND→GND |
+| Komponenta | Popis                                          |
+|--|------------------------------------------------|
+| Raspberry Pi 4 | Hlavní počítač, spouští server                 |
+| MPU-6050 | Gyroskop + akcelerometr (I2C)                  |
+| HC-SR04 | Ultrazvukový senzor připojen přes dělič napětí |
 
-Senzor pracuje v **módu 1 (short range)** — maximální dosah ~1,3 m, ale přesnější a rychlejší. Pro výkopy do 20–30 cm je to optimální volba.
+Senzor pracuje v **módu 1 (short range)** — maximální dosah ~1,3 m, ale přesnější a rychlejší. Na povrch pro koně do 20-30cm cm je to optimální volba.
 
 ---
 
@@ -118,14 +118,6 @@ Bit 4 tohoto registru nastavuje polaritu přerušovacího pinu:
 - `0x11` (bit4=1) → aktivní LOW → správná funkce
 
 Chybná hodnota (`0x01`) způsobovala, že senzor vždy vracal 719 mm bez ohledu na skutečnou vzdálenost.
-
-### Čtení vzdálenosti
-
-```
-1. Čekej dokud (GPIO__TIO_HV_STATUS & 0x01) == 0  → nové měření hotovo
-2. Přečti registr 0x0096 (2 bajty, big-endian) → vzdálenost v mm
-3. Zapiš 0x01 → 0x0086  → vymaž přerušení, senzor spustí nové měření
-```
 
 ### MockLaserSensor
 
@@ -266,16 +258,6 @@ Důležité parametry:
 
 ## Potenciální problémy a řešení
 
-### Senzor vrací pořád stejnou hodnotu
-
-Příčina: špatná inicializace — byte[3] init configu musí být `0x11`.  
-Řešení: zkontroluj `sensors/laser.py`, konstanta `_VL53L1X_DEFAULT_CONFIG`, čtvrtý bajt.
-
-### SIGSEGV při startu
-
-Příčina: knihovna `VL53L1X` (Pimoroni) má bug v C extension, který způsobuje SIGSEGV.  
-Řešení: driver musí používat `smbus2` (přímý přístup k registrům), **ne** `import VL53L1X`.
-
 ### I2C chyba — Remote I/O error (errno 121)
 
 Příčina: přerušené spojení na I2C sběrnici (špatný kontakt, délka kabelů).  
@@ -286,7 +268,7 @@ Příčina: přerušené spojení na I2C sběrnici (špatný kontakt, délka kab
 ```bash
 make logs       # zkontroluj chybové hlášky
 make status     # zkontroluj stav
-ssh pi@192.168.87.3 "i2cdetect -y 1"  # ověř, že senzor je vidět na 0x29
+ssh pi "i2cdetect -y 1"  # ověř, že senzor je vidět
 ```
 
 ### Dashboard se nezobrazuje / nejdou JS soubory
